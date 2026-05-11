@@ -1,9 +1,10 @@
 import { homedir } from 'os';
 import readline from 'readline';
 import fs from 'fs/promises';
-import fsSync from 'fs';
 import path from 'path';
 import { createReadStream, createWriteStream } from 'fs';
+import crypto from 'crypto';
+import { createBrotliCompress, createBrotliDecompress } from 'zlib';
 
 const args = process.argv.slice(2);
 let username = 'User';
@@ -206,6 +207,7 @@ async function cpCommand(sourcePath, destDir) {
     console.log('Operation failed');
   }
 }
+
 // mv - перемещение файла (копирование + удаление исходного)
 async function mvCommand(sourcePath, destDir) {
   if (!sourcePath || !destDir) {
@@ -234,7 +236,6 @@ async function mvCommand(sourcePath, destDir) {
       destFullPath = path.join(destFullPath, fileName);
     }
     
-    // Копируем с помощью потоков
     const readStream = createReadStream(srcFullPath);
     const writeStream = createWriteStream(destFullPath);
     
@@ -245,13 +246,166 @@ async function mvCommand(sourcePath, destDir) {
       readStream.on('error', reject);
     });
     
-    // Удаляем исходный файл
     await fs.unlink(srcFullPath);
     console.log(`Moved to ${destFullPath}`);
   } catch (error) {
     console.log('Operation failed');
   }
 }
+
+// os - информация об операционной системе
+async function osCommand(param) {
+  const os = await import('os');
+  
+  switch(param) {
+    case '--EOL':
+      const eol = os.EOL;
+      console.log(`Default system End-Of-Line: ${JSON.stringify(eol)}`);
+      break;
+      
+    case '--cpus':
+      const cpus = os.cpus();
+      console.log(`Total CPUs: ${cpus.length}`);
+      console.log('CPU details:');
+      cpus.forEach((cpu, index) => {
+        console.log(`  CPU ${index + 1}: ${cpu.model} - ${(cpu.speed / 1000).toFixed(2)} GHz`);
+      });
+      break;
+      
+    case '--homedir':
+      console.log(`Home directory: ${os.homedir()}`);
+      break;
+      
+    case '--username':
+      console.log(`System username: ${os.userInfo().username}`);
+      break;
+      
+    case '--architecture':
+      console.log(`CPU Architecture: ${os.arch()}`);
+      break;
+      
+    default:
+      console.log('Invalid input');
+  }
+}
+
+// hash - вычисление хэша файла
+async function hashCommand(filePath) {
+  if (!filePath) {
+    console.log('Invalid input');
+    return;
+  }
+  
+  const fullPath = path.isAbsolute(filePath) 
+    ? filePath 
+    : path.join(currentDirectory, filePath);
+  
+  try {
+    const hash = crypto.createHash('sha256');
+    const stream = createReadStream(fullPath);
+    
+    await new Promise((resolve, reject) => {
+      stream.on('data', chunk => hash.update(chunk));
+      stream.on('end', () => resolve());
+      stream.on('error', reject);
+    });
+    
+    console.log(`SHA256 hash: ${hash.digest('hex')}`);
+  } catch (error) {
+    console.log('Operation failed');
+  }
+}
+
+// compress - сжатие файла (Brotli)
+async function compressCommand(sourcePath, destPath) {
+  if (!sourcePath || !destPath) {
+    console.log('Invalid input');
+    return;
+  }
+  
+  const srcFullPath = path.isAbsolute(sourcePath) 
+    ? sourcePath 
+    : path.join(currentDirectory, sourcePath);
+  
+  let destFullPath = path.isAbsolute(destPath) 
+    ? destPath 
+    : path.join(currentDirectory, destPath);
+  
+  try {
+    const stats = await fs.stat(srcFullPath);
+    if (!stats.isFile()) {
+      console.log('Operation failed');
+      return;
+    }
+    
+    const destStats = await fs.stat(destFullPath).catch(() => null);
+    if (destStats && destStats.isDirectory()) {
+      const fileName = path.basename(srcFullPath) + '.br';
+      destFullPath = path.join(destFullPath, fileName);
+    }
+    
+    const readStream = createReadStream(srcFullPath);
+    const writeStream = createWriteStream(destFullPath);
+    const brotliCompress = createBrotliCompress();
+    
+    await new Promise((resolve, reject) => {
+      readStream.pipe(brotliCompress).pipe(writeStream);
+      writeStream.on('finish', resolve);
+      writeStream.on('error', reject);
+      readStream.on('error', reject);
+    });
+    
+    console.log(`Compressed: ${srcFullPath} -> ${destFullPath}`);
+  } catch (error) {
+    console.log('Operation failed');
+  }
+}
+
+// decompress - распаковка файла (Brotli)
+async function decompressCommand(sourcePath, destPath) {
+  if (!sourcePath || !destPath) {
+    console.log('Invalid input');
+    return;
+  }
+  
+  const srcFullPath = path.isAbsolute(sourcePath) 
+    ? sourcePath 
+    : path.join(currentDirectory, sourcePath);
+  
+  let destFullPath = path.isAbsolute(destPath) 
+    ? destPath 
+    : path.join(currentDirectory, destPath);
+  
+  try {
+    const stats = await fs.stat(srcFullPath);
+    if (!stats.isFile()) {
+      console.log('Operation failed');
+      return;
+    }
+    
+    const destStats = await fs.stat(destFullPath).catch(() => null);
+    if (destStats && destStats.isDirectory()) {
+      const fileName = path.basename(sourcePath, '.br');
+      destFullPath = path.join(destFullPath, fileName);
+    }
+    
+    const readStream = createReadStream(srcFullPath);
+    const writeStream = createWriteStream(destFullPath);
+    const brotliDecompress = createBrotliDecompress();
+    
+    await new Promise((resolve, reject) => {
+      readStream.pipe(brotliDecompress).pipe(writeStream);
+      writeStream.on('finish', resolve);
+      writeStream.on('error', reject);
+      readStream.on('error', reject);
+    });
+    
+    console.log(`Decompressed: ${srcFullPath} -> ${destFullPath}`);
+  } catch (error) {
+    console.log('Operation failed');
+  }
+}
+
 // Обработка команд
 async function handleCommand(input) {
   const trimmed = input.trim();
@@ -282,9 +436,6 @@ async function handleCommand(input) {
     case 'add':
       await addCommand(commandArgs[0]);
       break;
-      case 'mv':
-  await mvCommand(commandArgs[0], commandArgs[1]);
-  break;
     case 'rn':
       await rnCommand(commandArgs[0], commandArgs[1]);
       break;
@@ -293,6 +444,21 @@ async function handleCommand(input) {
       break;
     case 'cp':
       await cpCommand(commandArgs[0], commandArgs[1]);
+      break;
+    case 'mv':
+      await mvCommand(commandArgs[0], commandArgs[1]);
+      break;
+    case 'os':
+      await osCommand(commandArgs[0]);
+      break;
+    case 'hash':
+      await hashCommand(commandArgs[0]);
+      break;
+    case 'compress':
+      await compressCommand(commandArgs[0], commandArgs[1]);
+      break;
+    case 'decompress':
+      await decompressCommand(commandArgs[0], commandArgs[1]);
       break;
     default:
       console.log('Invalid input');
@@ -315,6 +481,4 @@ prompt();
 process.on('SIGINT', () => {
   console.log(`\nThank you for using File Manager, ${username}, goodbye!`);
   process.exit(0);
-}); 
- / /   F i l e   M a n a g e r   v 1 . 0  
- 
+});
