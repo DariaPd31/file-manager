@@ -1,0 +1,10 @@
+{
+  "name": "file-manager",
+  "version": "1.0.0",
+  "description": "CLI File Manager",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "type": "module"
+}
