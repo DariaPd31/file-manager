@@ -315,4 +315,6 @@ prompt();
 process.on('SIGINT', () => {
   console.log(`\nThank you for using File Manager, ${username}, goodbye!`);
   process.exit(0);
-});
+}); 
+ / /   F i l e   M a n a g e r   v 1 . 0  
+ 
